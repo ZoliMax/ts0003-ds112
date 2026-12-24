@@ -41,6 +41,6 @@ Support new devices: [contribute/porting.md](/docs/contribute/porting.md)
 
 | 🚧 | 📦 | 💡 | ⚡️ | 📲 |  🏭  | Zb&nbsp;Manufacturer <br> Zb&nbsp;Model | Name <br> Z2M&nbsp;page&nbsp;🔗 | Store | Threads | Status |
 | -- | -- | -- | -- | -- | :--: | :-------------------------------------- | :------------------------------ | ----: | ------: | :----- |
-| 🟧 | ✔️ | 🇸 | 🔌 | ➿ | **TL** | `_TZ3000_ouwfc1qj` <br> `TS0003` | [Tuya DS-112 3-gang wall switch](https://www.zigbee2mqtt.io/devices/TS0003_1.html) |   |   | Experimental firmware for DS-112 | 
+| 🟧 | ✔️ | 🇸 | 🔌 | 🛜 | **TL** | `_TZ3000_ouwfc1qj` <br> `TS0003` | [Tuya DS-112 3-gang wall switch](https://www.zigbee2mqtt.io/devices/TS0003_1.html) |   |   | Experimental firmware for DS-112 | 
 
 Data from [`device_db.yaml`](/device_db.yaml)
