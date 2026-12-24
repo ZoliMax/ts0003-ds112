@@ -3,7 +3,7 @@
     {
       "description": "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
       "modelNames": [
-        "TS0003-DS101"
+        "TS0003-DS112"
       ],
       "options": {
         "endpointName": {
@@ -18,7 +18,7 @@
     },
     {
       "modelNames": [
-        "TS0003-DS101"
+        "TS0003-DS112"
       ],
       "exposes": [
         "multiPressResetCount",
@@ -54,7 +54,7 @@
     },
     {
       "modelNames": [
-        "TS0003-DS101"
+        "TS0003-DS112"
       ],
       "properties": [
         "status",
@@ -92,7 +92,7 @@
     },
     {
       "modelNames": [
-        "TS0003-DS101"
+        "TS0003-DS112"
       ],
       "exposes": [
         "pressAction",
@@ -239,7 +239,7 @@
     },
     {
       "modelNames": [
-        "TS0003-DS101"
+        "TS0003-DS112"
       ],
       "exposes": [
         "relayIndicatorMode",
