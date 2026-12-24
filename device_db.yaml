@@ -17,9 +17,9 @@ SWITCH_TUYA_DS112_TS0003:
   alt_config_str: null
   old_manufacturer_names: null
   old_zb_models: null
-  stock_manufacturer_id: null
-  stock_image_type: null
   firmware_image_type: 47119
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
   build: yes
   status: in_progress
   info: Experimental firmware for DS-112
