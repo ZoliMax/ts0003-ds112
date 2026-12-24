@@ -8,8 +8,16 @@ from tests.client import StubProc
 from tests.conftest import Device
 from tests.zcl_consts import (
     ZCL_ATTR_ONOFF,
+    ZCL_ATTR_ONOFF_CONFIGURATION_SWITCH_RELAY_INDEX,
     ZCL_ATTR_ONOFF_INDICATOR_MODE,
+    ZCL_ATTR_ONOFF_INDICATOR_STATE,
     ZCL_CLUSTER_ON_OFF,
+    ZCL_CLUSTER_ON_OFF_SWITCH_CONFIG,
+    ZCL_CMD_ONOFF_TOGGLE,
+    ZCL_ONOFF_CONFIGURATION_BINDED_MODE_RISE,
+    ZCL_ONOFF_INDICATOR_MODE_FOLLOW_BOUND,
+    ZCL_ONOFF_INDICATOR_MODE_MANUAL,
+    ZCL_ONOFF_INDICATOR_MODE_MANUAL_NO_FLASH,
     ZCL_ONOFF_CONFIGURATION_RELAY_MODE_DETACHED,
     ZCL_ONOFF_INDICATOR_MODE_SAME,
 )
@@ -68,3 +76,145 @@ def test_flash_in_detached_mode(indicator_device: Device) -> None:
     assert not indicator_device.get_gpio("A1", refresh=True)
 
     indicator_device.release_button("A0")
+
+
+@pytest.mark.parametrize("led_on", [0, 1])
+@pytest.mark.parametrize("relay_index", [2, 1])
+def test_ds112_middle_led_manual_no_flash(led_on: int, relay_index: int) -> None:
+    # DS-112, middle button B7, relay B4, active-low indicator D2.
+    cfg = "ouwfc1qj;TS0003-DS112;LA0i;SC3u;RC2;ID7i;SB7u;RB4;ID2i;SB5u;RC0;IB1i;M;"
+    with StubProc(device_config=cfg) as proc:
+        dev = Device(proc)
+        dev.zcl_switch_relay_mode_set(2, ZCL_ONOFF_CONFIGURATION_RELAY_MODE_DETACHED)
+        dev.zcl_switch_binding_mode_set(2, ZCL_ONOFF_CONFIGURATION_BINDED_MODE_RISE)
+        dev.write_zigbee_attr(
+            2, ZCL_CLUSTER_ON_OFF_SWITCH_CONFIG,
+            ZCL_ATTR_ONOFF_CONFIGURATION_SWITCH_RELAY_INDEX, relay_index,
+        )
+        dev.write_zigbee_attr(
+            5, ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF_INDICATOR_MODE,
+            ZCL_ONOFF_INDICATOR_MODE_MANUAL_NO_FLASH,
+        )
+        dev.write_zigbee_attr(5, ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF_INDICATOR_STATE, led_on)
+
+        def check_outputs() -> None:
+            assert dev.get_gpio("D2", refresh=True) == (not led_on)
+            assert dev.read_zigbee_attr(5, ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF_INDICATOR_STATE) == str(led_on)
+            assert not dev.get_gpio("B4", refresh=True)
+            assert not dev.get_gpio("C2", refresh=True)
+
+        check_outputs()
+        dev.clear_events()
+        dev.press_button("B7")
+        check_outputs()
+        dev.wait_for_cmd_send(2, ZCL_CLUSTER_ON_OFF, ZCL_CMD_ONOFF_TOGGLE)
+        dev.step_time(200)
+        check_outputs()
+        dev.release_button("B7")
+        dev.step_time(200)
+        check_outputs()
+        assert len(dev.zcl_list_cmds(2, ZCL_CLUSTER_ON_OFF)) == 1
+
+        # A later state update from the hood can still control just the LED.
+        dev.write_zigbee_attr(5, ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF_INDICATOR_STATE, 1 - led_on)
+        assert dev.get_gpio("D2", refresh=True) == bool(led_on)
+        assert not dev.get_gpio("B4", refresh=True)
+
+
+def test_no_flash_mode_change_during_blink(indicator_device: Device) -> None:
+    dev = indicator_device
+    dev.zcl_switch_relay_mode_set(1, ZCL_ONOFF_CONFIGURATION_RELAY_MODE_DETACHED)
+
+    def set_mode(mode: int) -> None:
+        dev.write_zigbee_attr(2, ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF_INDICATOR_MODE, mode)
+
+    set_mode(ZCL_ONOFF_INDICATOR_MODE_MANUAL)
+    dev.press_button("A0")
+    assert dev.get_gpio("A1", refresh=True)
+    set_mode(ZCL_ONOFF_INDICATOR_MODE_MANUAL_NO_FLASH)
+    assert not dev.get_gpio("A1", refresh=True)
+    dev.step_time(200)
+    dev.release_button("A0")
+    assert not dev.get_gpio("A1", refresh=True)
+    dev.step_time(200)
+    set_mode(ZCL_ONOFF_INDICATOR_MODE_MANUAL)
+    dev.press_button("A0")
+    assert dev.get_gpio("A1", refresh=True)
+    dev.step_time(200)
+    assert not dev.get_gpio("A1", refresh=True)
+
+
+def test_no_flash_persists_per_indicator() -> None:
+    cfg = "X;Y;LC0;SA0u;RB0;IA1;SA2u;RB2;IA3;M;"
+    with StubProc(device_config=cfg) as proc:
+        dev = Device(proc)
+        for ep in (1, 2):
+            dev.zcl_switch_relay_mode_set(ep, ZCL_ONOFF_CONFIGURATION_RELAY_MODE_DETACHED)
+        dev.write_zigbee_attr(
+            4, ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF_INDICATOR_MODE,
+            ZCL_ONOFF_INDICATOR_MODE_MANUAL_NO_FLASH,
+        )
+        dev.write_zigbee_attr(4, ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF_INDICATOR_STATE, 1)
+
+    with StubProc(device_config=cfg) as proc:
+        dev = Device(proc)
+        assert dev.read_zigbee_attr(4, ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF_INDICATOR_MODE) == str(
+            ZCL_ONOFF_INDICATOR_MODE_MANUAL_NO_FLASH
+        )
+        assert dev.get_gpio("A3", refresh=True)
+        dev.press_button("A0")
+        assert dev.get_gpio("A1", refresh=True)
+        dev.release_button("A0")
+        dev.step_time(200)
+        assert not dev.get_gpio("A1", refresh=True)
+        dev.click_button("A2")
+        dev.step_time(200)
+        assert dev.get_gpio("A3", refresh=True)
+        dev.zcl_relay_on(4)
+        dev.zcl_relay_off(4)
+        assert dev.get_gpio("A3", refresh=True)
+
+
+def test_ds112_bound_reports_only_drive_the_selected_led() -> None:
+    cfg = "ouwfc1qj;TS0003-DS112;LA0i;SC3u;RC2;ID7i;SB7u;RB4;ID2i;SB5u;RC0;IB1i;M;"
+    with StubProc(device_config=cfg) as proc:
+        dev = Device(proc)
+        dev.zcl_switch_relay_mode_set(2, ZCL_ONOFF_CONFIGURATION_RELAY_MODE_DETACHED)
+        dev.zcl_switch_binding_mode_set(2, ZCL_ONOFF_CONFIGURATION_BINDED_MODE_RISE)
+
+        def set_mode(mode: int) -> None:
+            dev.write_zigbee_attr(5, ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF_INDICATOR_MODE, mode)
+
+        def check_led(on: int) -> None:
+            assert dev.get_gpio("D2", refresh=True) == (not on)
+            assert dev.read_zigbee_attr(
+                5, ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF_INDICATOR_STATE
+            ) == str(on)
+            assert not dev.get_gpio("B4", refresh=True)
+            assert dev.zcl_relay_get(5) == "0"
+
+        set_mode(ZCL_ONOFF_INDICATOR_MODE_FOLLOW_BOUND)
+        check_led(0)
+        dev.clear_events()
+        for ep, state in ((1, 1), (3, 1), (5, 1), (255, 1), (2, 255)):
+            assert proc.exec(f"bound_onoff {ep} {state}").ok
+            check_led(0)
+        for state in (1, 1, 0, 1):
+            assert proc.exec(f"bound_onoff 2 {state}").ok
+            check_led(state)
+        assert not dev.zcl_list_cmds()
+
+        # The button sends one toggle, but only a new report changes the LED.
+        dev.press_button("B7")
+        check_led(1)
+        dev.wait_for_cmd_send(2, ZCL_CLUSTER_ON_OFF, ZCL_CMD_ONOFF_TOGGLE)
+        dev.step_time(200)
+        dev.release_button("B7")
+        check_led(1)
+        assert proc.exec("bound_onoff 2 0").ok
+        check_led(0)
+        assert len(dev.zcl_list_cmds(2, ZCL_CLUSTER_ON_OFF)) == 1
+
+        set_mode(ZCL_ONOFF_INDICATOR_MODE_MANUAL_NO_FLASH)
+        assert proc.exec("bound_onoff 2 1").ok
+        check_led(0)

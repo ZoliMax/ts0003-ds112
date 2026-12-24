@@ -161,12 +161,18 @@ hal_zigbee_cmd_result_t relay_cluster_level_callback(zigbee_relay_cluster *clust
     return HAL_ZIGBEE_CMD_PROCESSED;
 }
 
+static bool indicator_is_manual(const zigbee_relay_cluster *cluster) {
+    return cluster->indicator_led_mode == ZCL_ONOFF_INDICATOR_MODE_MANUAL ||
+           cluster->indicator_led_mode == ZCL_ONOFF_INDICATOR_MODE_MANUAL_NO_FLASH ||
+           cluster->indicator_led_mode == ZCL_ONOFF_INDICATOR_MODE_FOLLOW_BOUND;
+}
+
 void sync_indicator_led(zigbee_relay_cluster *cluster) {
     if (cluster->indicator_led == NULL) {
         return;
     }
 
-    if (cluster->indicator_led_mode != ZCL_ONOFF_INDICATOR_MODE_MANUAL) {
+    if (!indicator_is_manual(cluster)) {
         if (cluster->indicator_led_mode == ZCL_ONOFF_INDICATOR_MODE_SAME) {
             cluster->indicator_state = cluster->relay->on;
         } else {
@@ -179,6 +185,19 @@ void sync_indicator_led(zigbee_relay_cluster *cluster) {
 
     hal_zigbee_notify_attribute_changed(cluster->endpoint, ZCL_CLUSTER_ON_OFF,
                                         ZCL_ATTR_ONOFF_INDICATOR_STATE);
+}
+
+void relay_cluster_update_bound_indicator(zigbee_relay_cluster *cluster,
+                                          uint8_t on) {
+    if (cluster->indicator_led == NULL || on > 1 ||
+        cluster->indicator_led_mode != ZCL_ONOFF_INDICATOR_MODE_FOLLOW_BOUND) {
+        return;
+    }
+    // Keep reports out of the relay command and flash storage paths.
+    if (cluster->indicator_state != on || cluster->indicator_led->on != on) {
+        cluster->indicator_state = on;
+        sync_indicator_led(cluster);
+    }
 }
 
 void relay_cluster_on(zigbee_relay_cluster *cluster) {
@@ -208,10 +227,10 @@ void relay_cluster_on_relay_change(zigbee_relay_cluster *cluster,
 
 void relay_cluster_on_write_attr(zigbee_relay_cluster *cluster,
                                  uint16_t attribute_id) {
-    if (attribute_id == ZCL_ATTR_ONOFF_INDICATOR_STATE) {
-        sync_indicator_led(cluster);
-    }
-    if (cluster->indicator_led_mode != ZCL_ONOFF_INDICATOR_MODE_MANUAL) {
+    // Reapply the stored state on mode changes, even during a feedback flash.
+    if (attribute_id == ZCL_ATTR_ONOFF_INDICATOR_STATE ||
+        attribute_id == ZCL_ATTR_ONOFF_INDICATOR_MODE ||
+        !indicator_is_manual(cluster)) {
         sync_indicator_led(cluster);
     }
 

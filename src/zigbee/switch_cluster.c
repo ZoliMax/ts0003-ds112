@@ -34,17 +34,54 @@ static bool switch_cluster_has_valid_relay(
 
 zigbee_switch_cluster *switch_cluster_by_endpoint[10];
 
-static void sync_switch_indicator_led(zigbee_switch_cluster *cluster) {
-    if (cluster->indicator_led == NULL) {
+// Match the physical LED. The button's relay_index can be remapped.
+static zigbee_relay_cluster *indicator_owner(const zigbee_switch_cluster *cluster) {
+    if (cluster->indicator_led != NULL) {
+        for (uint8_t i = 0; i < relay_clusters_cnt; ++i) {
+            if (relay_clusters[i].indicator_led == cluster->indicator_led) {
+                return &relay_clusters[i];
+            }
+        }
+    }
+    return NULL;
+}
+
+void switch_cluster_on_bound_report(uint8_t switch_ep, uint8_t on) {
+    if (switch_ep >= sizeof(switch_cluster_by_endpoint) /
+                         sizeof(switch_cluster_by_endpoint[0])) {
         return;
     }
+    const zigbee_switch_cluster *cluster = switch_cluster_by_endpoint[switch_ep];
+    if (!cluster || cluster->relay_mode != ZCL_ONOFF_CONFIGURATION_RELAY_MODE_DETACHED) {
+        return;
+    }
+    zigbee_relay_cluster *owner = indicator_owner(cluster);
+    if (owner) {
+        relay_cluster_update_bound_indicator(owner, on);
+    }
+}
 
+static bool switch_can_drive_indicator(const zigbee_switch_cluster *cluster) {
+    if (cluster->indicator_led == NULL) {
+        return false;
+    }
+
+    // An attached relay drives its own indicator.
     if (cluster->relay_mode != ZCL_ONOFF_CONFIGURATION_RELAY_MODE_DETACHED &&
         switch_cluster_has_valid_relay(cluster)) {
-        return;
+        return false;
     }
 
-    led_off(cluster->indicator_led);
+    const zigbee_relay_cluster *owner = indicator_owner(cluster);
+    return !owner ||
+           (owner->indicator_led_mode != ZCL_ONOFF_INDICATOR_MODE_MANUAL_NO_FLASH &&
+            owner->indicator_led_mode != ZCL_ONOFF_INDICATOR_MODE_FOLLOW_BOUND);
+}
+
+static void sync_switch_indicator_led(zigbee_switch_cluster *cluster) {
+    if (switch_can_drive_indicator(cluster)) {
+        led_off(cluster->indicator_led);
+    }
 }
 
 void update_switch_clusters() {
@@ -58,13 +95,7 @@ static bool switch_cluster_has_valid_relay(const zigbee_switch_cluster *cluster)
 }
 
 static void switch_cluster_flash_indicator(zigbee_switch_cluster *cluster) {
-    if (cluster->indicator_led == NULL) {
-        return;
-    }
-    // Skip flash when relay is attached — the relay toggle itself changes the
-    // indicator, and the blink would race with sync_indicator_led.
-    if (cluster->relay_mode != ZCL_ONOFF_CONFIGURATION_RELAY_MODE_DETACHED &&
-        switch_cluster_has_valid_relay(cluster)) {
+    if (!switch_can_drive_indicator(cluster)) {
         return;
     }
     // Only flash when LED is idle (not in "not connected" forever-blink)

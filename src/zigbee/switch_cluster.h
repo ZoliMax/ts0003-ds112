@@ -41,4 +41,7 @@ void switch_cluster_callback_attr_write_trampoline(uint8_t endpoint,
 
 void update_switch_clusters(void);
 
+// Called only after the HAL has verified the sender against a local binding.
+void switch_cluster_on_bound_report(uint8_t switch_ep, uint8_t on);
+
 #endif

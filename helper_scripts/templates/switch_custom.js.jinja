@@ -121,10 +121,10 @@ const romasku = {
         enumLookup({
             name,
             endpointName,
-            lookup: { same: 0, opposite: 1, manual: 2 },
+            lookup: { same: 0, opposite: 1, manual: 2, manual_no_flash: 3, follow_bound: 4 },
             cluster: "genOnOff",
             attribute: { ID: 0xff01, type: 0x30 }, // Enum8
-            description: "Mode for the relay indicator LED",
+            description: "manual_no_flash suppresses button flashes. follow_bound mirrors OnOff reports from one directly bound device (Telink, detached, reverse binding required). Both require matching firmware.",
             entityCategory: "config",
         }),
     relayIndicator: (name, endpointName) =>

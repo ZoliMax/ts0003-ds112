@@ -8,6 +8,7 @@
 
 #include "stub/stub_app.h"
 #include "zigbee/consts.h"
+#include "zigbee/switch_cluster.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -146,6 +147,18 @@ static int cmd_zcl_list_attrs(int argc, char **argv) {
     (void)argc;
     (void)argv;
     stub_app_list_attrs();
+    io_res_ok(NULL);
+    return 0;
+}
+
+// Simulate a report after the radio HAL has validated the binding.
+static int cmd_bound_onoff(int argc, char **argv) {
+    uint8_t ep, on;
+    if (argc != 3 || parse_u8_dec(argv[1], &ep) || parse_u8_dec(argv[2], &on)) {
+        io_res_err("usage");
+        return -1;
+    }
+    switch_cluster_on_bound_report(ep, on);
     io_res_ok(NULL);
     return 0;
 }
@@ -386,6 +399,7 @@ static const SimpleReplCommand kCmds[] = {
     { "net",                 cmd_net                 },
     { "set_pin",             cmd_pin                 },
     { "read_pin",            cmd_read_pin            },
+    { "bound_onoff",         cmd_bound_onoff         },
     { "zcl_read",            cmd_zcl_read            },
     { "zcl_write",           cmd_zcl_write           },
     { "zcl_list_attrs",      cmd_zcl_list_attrs      },

@@ -141,6 +141,8 @@
 #define ZCL_ONOFF_INDICATOR_MODE_SAME               0x00
 #define ZCL_ONOFF_INDICATOR_MODE_OPPOSITE           0x01
 #define ZCL_ONOFF_INDICATOR_MODE_MANUAL             0x02
+#define ZCL_ONOFF_INDICATOR_MODE_MANUAL_NO_FLASH    0x03
+#define ZCL_ONOFF_INDICATOR_MODE_FOLLOW_BOUND       0x04
 
 // OnOff configuration cluster
 

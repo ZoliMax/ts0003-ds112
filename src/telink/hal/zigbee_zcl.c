@@ -14,6 +14,7 @@
 #include "telink_zigbee_hal.h"
 #include "zigbee/battery_cluster.h"
 #include "zigbee/consts.h"
+#include "zigbee/switch_cluster.h"
 
 // Storage for Telink endpoint configuration
 static af_simple_descriptor_t endpoint_descriptors[MAX_ENDPOINTS];
@@ -143,7 +144,71 @@ static cluster_forAppCb_t get_cmd_callback_by_cluster_id(u16 cluster_id) {
     return NULL;
 }
 
+// Accept feedback only from the single unicast OnOff target of this button.
+// The reverse binding on that device delivers its reports to the button EP.
+static bool report_from_bound_target(const zclIncoming_t *msg) {
+    const aps_binding_entry_t *target = NULL;
+    for (unsigned i = 0; i < APS_BINDING_TABLE_SIZE; ++i) {
+        const aps_binding_entry_t *entry = &g_apsBindingTbl[i];
+        if (!entry->used || entry->srcEp != msg->msg->indInfo.dst_ep ||
+            entry->clusterId != ZCL_CLUSTER_GEN_ON_OFF ||
+            entry->dstAddrMode != APS_LONG_DSTADDR_WITHEP) {
+            continue;
+        }
+        if (target != NULL) {
+            return false;
+        }
+        target = entry;
+    }
+    if (!target || target->dstExtAddrInfo.dstEp != msg->msg->indInfo.src_ep) {
+        return false;
+    }
+
+    addrExt_t resolved;
+    const u8 *source;
+    if (msg->msg->indInfo.src_addr_mode == APS_SHORT_SRCADDR_WITHEP) {
+        if (zb_getExtAddrByNwkAddr(msg->msg->indInfo.src_short_addr, resolved) != 0) {
+            return false;
+        }
+        source = resolved;
+    } else if (msg->msg->indInfo.src_addr_mode == APS_LONG_SRCADDR_WITHEP) {
+        source = msg->msg->indInfo.src_ext_addr;
+    } else {
+        return false;
+    }
+    for (unsigned i = 0; i < sizeof(addrExt_t); ++i) {
+        if (target->dstExtAddrInfo.extAddr[i] != source[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void handle_bound_report(const zclIncoming_t *msg) {
+    if (!msg->msg || !msg->attrCmd || msg->hdr.frmCtrl.bf.manufSpec ||
+        msg->hdr.frmCtrl.bf.type != ZCL_FRAME_TYPE_PROFILE_CMD ||
+        msg->hdr.frmCtrl.bf.dir != ZCL_FRAME_SERVER_CLIENT_DIR ||
+        msg->msg->indInfo.profile_id != HA_PROFILE_ID ||
+        msg->msg->indInfo.cluster_id != ZCL_CLUSTER_GEN_ON_OFF ||
+        !report_from_bound_target(msg)) {
+        return;
+    }
+    const zclReportCmd_t *report = (const zclReportCmd_t *)msg->attrCmd;
+    for (unsigned i = 0; i < report->numAttr; ++i) {
+        const zclReport_t *attr = &report->attrList[i];
+        if (attr->attrID == ZCL_ATTR_ONOFF && attr->dataType == ZCL_DATA_TYPE_BOOLEAN &&
+            attr->attrData && attr->attrData[0] <= 1) {
+            switch_cluster_on_bound_report(msg->msg->indInfo.dst_ep, attr->attrData[0]);
+            return;
+        }
+    }
+}
+
 static void zcl_incoming_message_callback(zclIncoming_t *pInHdlrMsg) {
+    if (pInHdlrMsg->hdr.cmd == ZCL_CMD_REPORT) {
+        handle_bound_report(pInHdlrMsg);
+        return;
+    }
     if (pInHdlrMsg->hdr.cmd == ZCL_CMD_WRITE ||
         pInHdlrMsg->hdr.cmd == ZCL_CMD_WRITE_NO_RSP) {
         if (attribute_change_callback == NULL) {
