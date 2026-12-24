@@ -46,18 +46,42 @@ static zigbee_relay_cluster *indicator_owner(const zigbee_switch_cluster *cluste
     return NULL;
 }
 
-void switch_cluster_on_bound_report(uint8_t switch_ep, uint8_t on) {
+static zigbee_switch_cluster *switch_at(uint8_t switch_ep) {
     if (switch_ep >= sizeof(switch_cluster_by_endpoint) /
                          sizeof(switch_cluster_by_endpoint[0])) {
+        return NULL;
+    }
+    return switch_cluster_by_endpoint[switch_ep];
+}
+
+void switch_cluster_note_report(uint8_t switch_ep, follow_diag_t result) {
+    zigbee_switch_cluster *cluster = switch_at(switch_ep);
+    if (!cluster) {
         return;
     }
-    const zigbee_switch_cluster *cluster = switch_cluster_by_endpoint[switch_ep];
-    if (!cluster || cluster->relay_mode != ZCL_ONOFF_CONFIGURATION_RELAY_MODE_DETACHED) {
+    if (result == FOLLOW_RX) {
+        ++cluster->follow_rx_count;
+    }
+    cluster->follow_result = (uint8_t)result;
+}
+
+void switch_cluster_on_bound_report(uint8_t switch_ep, uint8_t on) {
+    zigbee_switch_cluster *cluster = switch_at(switch_ep);
+    if (!cluster || on > 1) {
+        return;
+    }
+    if (cluster->relay_mode != ZCL_ONOFF_CONFIGURATION_RELAY_MODE_DETACHED) {
+        cluster->follow_result = FOLLOW_ATTACHED;
         return;
     }
     zigbee_relay_cluster *owner = indicator_owner(cluster);
-    if (owner) {
+    if (!owner) {
+        cluster->follow_result = FOLLOW_NO_LED;
+    } else if (owner->indicator_led_mode != ZCL_ONOFF_INDICATOR_MODE_FOLLOW_BOUND) {
+        cluster->follow_result = FOLLOW_OTHER_MODE;
+    } else {
         relay_cluster_update_bound_indicator(owner, on);
+        cluster->follow_result = on ? FOLLOW_ACCEPTED_ON : FOLLOW_ACCEPTED_OFF;
     }
 }
 
@@ -148,11 +172,16 @@ void switch_cluster_add_to_endpoint(zigbee_switch_cluster *cluster,
                ZCL_DATA_TYPE_UINT8, ATTR_WRITABLE, cluster->level_move_rate);
     SETUP_ATTR(7, ZCL_ATTR_ONOFF_CONFIGURATION_SWITCH_BINDING_MODE,
                ZCL_DATA_TYPE_ENUM8, ATTR_WRITABLE, cluster->binded_mode);
+    cluster->follow_rx_count = 0;
+    cluster->follow_result = FOLLOW_IDLE;
+    SETUP_ATTR(8, 0xff10, ZCL_DATA_TYPE_UINT16, ATTR_READONLY, cluster->follow_rx_count);
+    SETUP_ATTR(9, 0xff11, ZCL_DATA_TYPE_UINT8, ATTR_READONLY, cluster->follow_result);
 
     // Configuration
     endpoint->clusters[endpoint->cluster_count].cluster_id =
         ZCL_CLUSTER_ON_OFF_SWITCH_CONFIG;
-    endpoint->clusters[endpoint->cluster_count].attribute_count = 8;
+    endpoint->clusters[endpoint->cluster_count].attribute_count =
+        sizeof(cluster->attr_infos) / sizeof(cluster->attr_infos[0]);
     endpoint->clusters[endpoint->cluster_count].attributes      = cluster->attr_infos;
     endpoint->clusters[endpoint->cluster_count].is_server       = 1;
     endpoint->cluster_count++;

@@ -146,7 +146,7 @@ static cluster_forAppCb_t get_cmd_callback_by_cluster_id(u16 cluster_id) {
 
 // Accept feedback only from the single unicast OnOff target of this button.
 // The reverse binding on that device delivers its reports to the button EP.
-static bool report_from_bound_target(const zclIncoming_t *msg) {
+static follow_diag_t check_bound_target(const zclIncoming_t *msg) {
     const aps_binding_entry_t *target = NULL;
     for (unsigned i = 0; i < APS_BINDING_TABLE_SIZE; ++i) {
         const aps_binding_entry_t *entry = &g_apsBindingTbl[i];
@@ -156,41 +156,52 @@ static bool report_from_bound_target(const zclIncoming_t *msg) {
             continue;
         }
         if (target != NULL) {
-            return false;
+            return FOLLOW_MULTIPLE_TARGETS;
         }
         target = entry;
     }
-    if (!target || target->dstExtAddrInfo.dstEp != msg->msg->indInfo.src_ep) {
-        return false;
+    if (!target) {
+        return FOLLOW_NO_TARGET;
+    }
+    if (target->dstExtAddrInfo.dstEp != msg->msg->indInfo.src_ep) {
+        return FOLLOW_WRONG_EP;
     }
 
     addrExt_t resolved;
     const u8 *source;
     if (msg->msg->indInfo.src_addr_mode == APS_SHORT_SRCADDR_WITHEP) {
         if (zb_getExtAddrByNwkAddr(msg->msg->indInfo.src_short_addr, resolved) != 0) {
-            return false;
+            return FOLLOW_LOOKUP_FAILED;
         }
         source = resolved;
     } else if (msg->msg->indInfo.src_addr_mode == APS_LONG_SRCADDR_WITHEP) {
         source = msg->msg->indInfo.src_ext_addr;
     } else {
-        return false;
+        return FOLLOW_ADDR_MODE;
     }
     for (unsigned i = 0; i < sizeof(addrExt_t); ++i) {
         if (target->dstExtAddrInfo.extAddr[i] != source[i]) {
-            return false;
+            return FOLLOW_WRONG_IEEE;
         }
     }
-    return true;
+    return FOLLOW_IDLE; // Address checks passed.
 }
 
 static void handle_bound_report(const zclIncoming_t *msg) {
-    if (!msg->msg || !msg->attrCmd || msg->hdr.frmCtrl.bf.manufSpec ||
+    if (!msg->msg || msg->msg->indInfo.cluster_id != ZCL_CLUSTER_GEN_ON_OFF) {
+        return;
+    }
+    const u8 ep = msg->msg->indInfo.dst_ep;
+    if (!msg->attrCmd || msg->hdr.frmCtrl.bf.manufSpec ||
         msg->hdr.frmCtrl.bf.type != ZCL_FRAME_TYPE_PROFILE_CMD ||
         msg->hdr.frmCtrl.bf.dir != ZCL_FRAME_SERVER_CLIENT_DIR ||
-        msg->msg->indInfo.profile_id != HA_PROFILE_ID ||
-        msg->msg->indInfo.cluster_id != ZCL_CLUSTER_GEN_ON_OFF ||
-        !report_from_bound_target(msg)) {
+        msg->msg->indInfo.profile_id != HA_PROFILE_ID) {
+        switch_cluster_note_report(ep, FOLLOW_BAD_HEADER);
+        return;
+    }
+    const follow_diag_t result = check_bound_target(msg);
+    if (result != FOLLOW_IDLE) {
+        switch_cluster_note_report(ep, result);
         return;
     }
     const zclReportCmd_t *report = (const zclReportCmd_t *)msg->attrCmd;
@@ -198,9 +209,24 @@ static void handle_bound_report(const zclIncoming_t *msg) {
         const zclReport_t *attr = &report->attrList[i];
         if (attr->attrID == ZCL_ATTR_ONOFF && attr->dataType == ZCL_DATA_TYPE_BOOLEAN &&
             attr->attrData && attr->attrData[0] <= 1) {
-            switch_cluster_on_bound_report(msg->msg->indInfo.dst_ep, attr->attrData[0]);
+            switch_cluster_on_bound_report(ep, attr->attrData[0]);
             return;
         }
+    }
+    switch_cluster_note_report(ep, FOLLOW_BAD_ATTR);
+}
+
+// Inspect the ZCL header before the SDK schedules parsing. Never consume a frame.
+static void count_onoff_report(const apsdeDataInd_t *ind) {
+    if (!ind || ind->indInfo.cluster_id != ZCL_CLUSTER_GEN_ON_OFF || ind->asduLen < 3) {
+        return;
+    }
+    zclFrmCtrl_t fc;
+    fc.byte = ind->asdu[0];
+    const u8 cmd_offset = fc.bf.manufSpec ? 4 : 2;
+    if (fc.bf.type == ZCL_FRAME_TYPE_PROFILE_CMD && ind->asduLen > cmd_offset &&
+        ind->asdu[cmd_offset] == ZCL_CMD_REPORT) {
+        switch_cluster_note_report(ind->indInfo.dst_ep, FOLLOW_RX);
     }
 }
 
@@ -224,6 +250,7 @@ static void zcl_incoming_message_callback(zclIncoming_t *pInHdlrMsg) {
 }
 
 static void af_rx_callback(void *arg) {
+    count_onoff_report((const apsdeDataInd_t *)arg);
     if (zcl_activity_callback != NULL) {
         zcl_activity_callback();
     }

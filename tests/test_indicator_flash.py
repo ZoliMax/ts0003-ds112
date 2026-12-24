@@ -185,6 +185,12 @@ def test_ds112_bound_reports_only_drive_the_selected_led() -> None:
         def set_mode(mode: int) -> None:
             dev.write_zigbee_attr(5, ZCL_CLUSTER_ON_OFF, ZCL_ATTR_ONOFF_INDICATOR_MODE, mode)
 
+        def result() -> int:
+            return int(dev.read_zigbee_attr(2, ZCL_CLUSTER_ON_OFF_SWITCH_CONFIG, 0xFF11))
+
+        assert result() == 0
+        assert dev.read_zigbee_attr(2, ZCL_CLUSTER_ON_OFF_SWITCH_CONFIG, 0xFF10) == "0"
+
         def check_led(on: int) -> None:
             assert dev.get_gpio("D2", refresh=True) == (not on)
             assert dev.read_zigbee_attr(
@@ -201,6 +207,7 @@ def test_ds112_bound_reports_only_drive_the_selected_led() -> None:
             check_led(0)
         for state in (1, 1, 0, 1):
             assert proc.exec(f"bound_onoff 2 {state}").ok
+            assert result() == 13 + state
             check_led(state)
         assert not dev.zcl_list_cmds()
 
@@ -217,4 +224,9 @@ def test_ds112_bound_reports_only_drive_the_selected_led() -> None:
 
         set_mode(ZCL_ONOFF_INDICATOR_MODE_MANUAL_NO_FLASH)
         assert proc.exec("bound_onoff 2 1").ok
+        assert result() == 12
+        check_led(0)
+        dev.zcl_switch_relay_mode_set(2, 1)
+        assert proc.exec("bound_onoff 2 1").ok
+        assert result() == 10
         check_led(0)
