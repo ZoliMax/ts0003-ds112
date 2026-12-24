@@ -1,4 +1,4 @@
-SWITCH_TUYA_DS101_TS0003:
+SWITCH_TUYA_DS112_TS0003:
   human_name: Tuya DS-112 3-gang wall switch
   category: switch
   power: mains
